@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>PoE2 patch check</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>What did the patch do to your build?</h1>
+    <p>Checks a Path of Exile 2 build against the <a id="post" target="_blank" rel="noopener noreferrer">patch notes</a><span id="date"></span>.</p>
+  </header>
+
+  <section id="input" aria-label="Your build">
+    <label for="code">Path of Building code or .build file</label>
+    <textarea id="code" rows="5" spellcheck="false" autocomplete="off" placeholder="Paste a code here, or drop a .build file"></textarea>
+    <div class="row">
+      <button id="check" type="button">Check build</button>
+      <label class="file">Choose .build file<input id="file" type="file" accept=".build,.json,.txt,.xml"></label>
+    </div>
+    <p id="error" role="alert" hidden></p>
+    <p class="note">Your build stays in this browser tab. The page has no server and is blocked from sending data.</p>
+    <details>
+      <summary>How do I get my character in here?</summary>
+      <ul>
+        <li><b>Path of Building:</b> import your character there, then use Import/Export Build to generate a code. This is the most complete option because it includes your gear.</li>
+        <li><b>poe.ninja:</b> open your character and copy its Path of Building code, or download the .build file.</li>
+        <li><b>In-game build planner:</b> drop a file from the game's <code>BuildPlanner</code> folder. These hold passives and gems, but little or no gear.</li>
+      </ul>
+    </details>
+  </section>
+
+  <section id="result" hidden aria-live="polite">
+    <h2 id="summary" tabindex="-1"></h2>
+    <p id="build"></p>
+    <p id="warn" hidden></p>
+    <div id="groups"></div>
+    <details id="all"><summary></summary><div></div></details>
+  </section>
+
+  <footer>
+    <p>Matching is by name and mechanic, so indirect effects can be missed. Game data: <span id="source"></span>. Not affiliated with or endorsed by Grinding Gear Games.</p>
+  </footer>
+</main>
+<script src="game-data.js"></script>
+<script src="patch-data.js"></script>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
