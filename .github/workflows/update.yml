@@ -1,0 +1,43 @@
+name: Check for new patch notes
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+concurrency: update
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: patch-update
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node tools/build-data.js | tee summary.txt
+      - name: Propose the update
+        run: |
+          git add site
+          if git diff --cached --quiet; then echo "Nothing new"; exit 0; fi
+          if git fetch -q origin "$BRANCH" && git diff --cached --quiet FETCH_HEAD -- site; then echo "Already proposed"; exit 0; fi
+          if npm test > test.txt 2>&1; then result="Tests pass."; else result="**Tests fail.** Run \`npm test\` on this branch before merging."; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qm "Update patch notes and game data"
+          git push -qf origin "HEAD:refs/heads/$BRANCH"
+          title="Update: $(node -p 'require("./site/patches.js")[0].title')"
+          { cat summary.txt; echo; echo "$result"; echo; echo "Merging publishes this to the site."; } > body.md
+          if [ -n "$(gh pr list --head "$BRANCH" --json number --jq '.[].number')" ]; then
+            gh pr edit "$BRANCH" --title "$title" --body-file body.md
+          elif ! gh pr create --head "$BRANCH" --title "$title" --body-file body.md; then
+            # Repositories can forbid Actions from opening pull requests, so leave a link instead.
+            { echo; echo "Open the pull request: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$BRANCH?expand=1"; } >> body.md
+            gh issue create --title "$title" --body-file body.md
+          fi

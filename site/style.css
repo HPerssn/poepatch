@@ -16,6 +16,9 @@ textarea { width: 100%; resize: vertical; background: var(--panel); color: var(-
 .row { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
 button, .file { font: inherit; font-weight: 600; padding: 9px 18px; border-radius: 6px; cursor: pointer; border: 1px solid var(--accent); }
 button { background: var(--accent); color: #1a1408; }
+.range label { display: flex; align-items: center; gap: 8px; max-width: 100%; }
+select { font: inherit; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; min-width: 0; max-width: 100%; }
+.report { font-size: .88rem; color: var(--dim); }
 .file { border-color: var(--line); position: relative; }
 .file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
 button:hover, .file:hover { filter: brightness(1.12); }

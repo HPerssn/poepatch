@@ -7,8 +7,16 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-  $('post').textContent = PATCH.title; $('post').href = PATCH.url;
-  $('date').textContent = ` from ${new Date(PATCH.date).toLocaleDateString(undefined, { dateStyle: 'long' })}`;
+  const day = p => new Date(p.date).toLocaleDateString(undefined, { dateStyle: 'medium' });
+  const short = p => p.title.replace(/^Content Update ([\d.]+).*$/, '$1 Full Release').replace(/ Patch Notes/, '');
+  const ISSUE = 'https://github.com/HPerssn/poepatch/issues/new';
+  const report = (title, body) => `${ISSUE}?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
+  let current = null;
+
+  $('post').textContent = PATCHES[0].title; $('post').href = PATCHES[0].url;
+  $('date').textContent = `, ${day(PATCHES[0])}`;
+  for (const id of ['from', 'to']) PATCHES.forEach((p, i) => { const o = el('option', '', `${short(p)} (${day(p)})`); o.value = i; $(id).append(o); });
+  const link = (text, href, cls) => { const a = el('a', cls, text); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a; };
   $('source').textContent = GAME.source;
 
   function row(l, full) {
@@ -16,26 +24,31 @@
     if (full) {
       const meta = el('p', 'meta');
       meta.append(el('span', `tag ${l.kind}`, KIND[l.kind]));
+      if (l.many) meta.append(`${short(l.patch)} \u00b7 `);
       if (l.theme) meta.append(el('b', '', l.theme), l.hits.length ? ': ' : '');
       // A gem and a passive can share a name; list it once.
       const hits = l.hits.filter((h, i) => l.hits.findIndex(x => x.name === h.name && x.note === h.note) === i);
       hits.slice(0, 6).forEach((h, i) => { meta.append(i ? ', ' : '', l.theme ? h.name : el('b', '', h.name), h.note ? ` (${h.note})` : ''); });
       if (hits.length > 6) meta.append(` and ${hits.length - 6} more`);
       li.append(meta);
-      if (l.parent != null) li.append(el('p', 'parent', PATCH.lines[l.parent].text));
+      if (l.parent != null) li.append(el('p', 'parent', l.patch.lines[l.parent].text));
     }
     li.append(el('p', '', l.text));
+    if (full) li.append(link('Wrong match?', report('Wrong match', `Patch: ${l.patch.title}\nLine: ${l.text}\n\nWhy is this wrong for your build? You can add the skill, passive or item involved.\n`), 'report'));
     return li;
   }
   function group(title, sub, lines) {
     if (!lines.length) return;
     const ul = el('ul', 'lines');
-    lines.sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || a.index - b.index).forEach(l => ul.append(row(l, true)));
+    lines.sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || b.patch.date.localeCompare(a.patch.date) || a.index - b.index).forEach(l => ul.append(row(l, true)));
     $('groups').append(el('h3', '', `${title} (${lines.length})`), el('p', '', sub), ul);
   }
 
   function render(b) {
-    const lines = Engine.analyze(b, PATCH, GAME);
+    current = b;
+    // Newest patch is first in the list, so "from" is the larger index.
+    const picked = PATCHES.slice(+$('to').value, +$('from').value + 1);
+    const lines = picked.flatMap(p => Engine.analyze(b, p, GAME).map(l => ({ ...l, patch: p, many: picked.length > 1 })));
     const direct = lines.filter(l => l.level === 'direct'), possible = lines.filter(l => l.level === 'possible');
     $('groups').replaceChildren();
     const real = direct.filter(l => l.kind !== 'visual').length;
@@ -43,15 +56,15 @@
       : direct.length ? 'Only text or visual changes to things you use'
       : possible.length ? 'Nothing you use is named, but a few changes may matter' : 'No changes found for this build';
     const skills = b.gems.filter(g => !g.support).length;
-    $('build').textContent = [b.ascendancy || b.className, b.level && `level ${b.level}`, plural(b.passives.length, 'passive'), plural(skills, 'skill'), plural(b.gems.length - skills, 'support'), b.hasItems && plural(b.items.length, 'item')].filter(Boolean).join(', ');
+    $('build').textContent = [picked.length > 1 ? `${picked.length} patches` : short(picked[0]), b.ascendancy || b.className, b.level && `level ${b.level}`, plural(b.passives.length, 'passive'), plural(skills, 'skill'), plural(b.gems.length - skills, 'support'), b.hasItems && plural(b.items.length, 'item')].filter(Boolean).join(', ');
     const w = [];
     if (!b.hasItems) {
       // Say which gear this patch touches, so it can be checked by eye.
-      const text = PATCH.lines.filter(l => /^(unique )?item changes/i.test(l.section)).map(l => l.text);
+      const text = lines.filter(l => /^(unique )?item changes/i.test(l.section)).map(l => l.text);
       const uniques = GAME.uniques.filter(u => text.some(t => t.includes(u)));
       const slots = ['Ring', 'Amulet'].filter(s => text.some(t => t.includes(`Modifier on ${s}s now grants`))).map(s => s.toLowerCase() + 's');
-      const parts = [slots.length && `damage modifiers on ${slots.join(' and ')}`, uniques.length && `these uniques: ${uniques.join(', ')}`].filter(Boolean);
-      w.push('This file has no gear details, so your items were not checked. A Path of Building code includes them.' + (parts.length ? ` The main item changes in this patch are to ${parts.join(', and ')}.` : ''));
+      const parts = [slots.length && `damage modifiers on ${slots.join(' and ')}`, uniques.length && (uniques.length > 15 ? `${uniques.length} uniques` : `these uniques: ${uniques.join(', ')}`)].filter(Boolean);
+      w.push('This file has no gear details, so your items were not checked. A Path of Building code includes them.' + (parts.length ? ` The main item changes here are to ${parts.join(', and ')}.` : ''));
     }
     if (b.unknown.length) w.push(`Not recognised, so possibly missed: ${[...new Set(b.unknown)].slice(0, 8).join(', ')}.`);
     $('warn').textContent = w.join(' '); $('warn').hidden = !w.length;
@@ -63,10 +76,12 @@
     $('all').open = false; box.replaceChildren();
     let sec, ul;
     for (const l of rest) {
-      if (l.section !== sec) { sec = l.section; ul = el('ul', 'lines'); box.append(el('h3', '', sec), ul); }
+      const key = (l.many ? `${short(l.patch)}: ` : '') + l.section;
+      if (key !== sec) { sec = key; ul = el('ul', 'lines'); box.append(el('h3', '', sec), ul); }
       ul.append(row(l, false));
     }
-    $('result').hidden = false; $('summary').focus();
+    $('missing').href = report('Missing match', `Patch: ${picked.map(p => p.title).join(', ')}\nLine that should have matched:\n\nSkill, passive or item it affects:\n`);
+    $('result').hidden = false; $('summary').focus({ preventScroll: true });
   }
 
   async function check(input) {
@@ -79,6 +94,12 @@
     if (f.size > 5e6) { $('result').hidden = true; $('error').textContent = 'That file is too large to be a build.'; $('error').hidden = false; return; }
     $('code').value = ''; check(await f.text());
   }
+ // Keep the range valid, and update a result that is already showing.
+  function range(e) {
+    if (+$('from').value < +$('to').value) $(e.target.id === 'from' ? 'to' : 'from').value = e.target.value;
+    if (current && !$('result').hidden) render(current);
+  }
+  $('from').addEventListener('change', range); $('to').addEventListener('change', range);
   $('check').addEventListener('click', () => check($('code').value));
   $('file').addEventListener('change', e => { open(e.target.files[0]); e.target.value = ''; });
   addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drag'); });

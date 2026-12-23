@@ -2,10 +2,9 @@
 (function (root) {
   'use strict';
   const norm = s => String(s).replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"');
-  const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const lastSeg = id => String(id).split('/').pop().toLowerCase();
   const family = name => norm(name).replace(/ (I|II|III|IV|V)$/, '');
-  const MAX_XML = 20e6;
+  const MAX_XML = 20e6, STALL_MS = 5000;
 
   // ---------- reading builds ----------
   const unxml = s => s.replace(/&(#x[0-9a-f]+|#\d+|lt|gt|amp|quot|apos);/gi, (_, e) => {
@@ -156,10 +155,13 @@
     try {
       const rd = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
       for (;;) {
-        const { done, value } = await rd.read();
+        // Some engines never settle this read when the data is cut off.
+        let timer;
+        const stalled = new Promise((_, no) => { timer = setTimeout(() => no(new Error('stalled')), STALL_MS); });
+        const { done, value } = await Promise.race([rd.read(), stalled]).finally(() => clearTimeout(timer));
         if (done) break;
         n += value.length;
-        if (n > MAX_XML) { rd.cancel(); throw new RangeError(); }
+        if (n > MAX_XML) { rd.cancel().catch(() => {}); throw new RangeError(); }
         chunks.push(value);
       }
     } catch (e) {
@@ -194,12 +196,15 @@
   ];
   const IGNORED = /^(Atlas Passive|New Items|Conquerors)/i;
 
-  function scope(section) {
+  const plain = s => s.toLowerCase().replace(/\s/g, '');
+
+  function scope(section, asc) {
+    if (asc) return ['passive', 'gem'];
     if (/passive skill tree/i.test(section)) return ['passive'];
     if (/ascendancy/i.test(section)) return ['passive', 'gem'];
-    if (/unique item/i.test(section)) return ['item'];
+    if (/^(new )?unique item/i.test(section)) return ['item'];
     if (/^item changes/i.test(section)) return ['item'];
-    if (/^skill/i.test(section)) return ['gem', 'passive'];
+    if (/skill changes|support gem/i.test(section)) return ['gem', 'passive'];
     return ['gem', 'passive', 'item'];
   }
 
@@ -214,10 +219,35 @@
     for (const u of game.uniques) add('item', u);
     for (const g of build.gems) add('gem', g.name);
     for (const i of build.items) if (i.unique) add('item', i.name);
-    const alts = [...d.keys()].sort((a, b) => b.length - a.length).map(esc);
-    // One-word supports ("Poison", "Impale") are also everyday game terms.
-    const vague = new Set(game.gems.filter(g => / ?\bsupport\b/.test(g[3]) && !family(g[2]).includes(' ')).map(g => family(g[2])));
-    return { d, vague, re: new RegExp(`(?<![\\w'-])(${alts.join('|')})(?: (I{1,3}|IV|V)(?![\\w]))?( Support)?(?![\\w-])`, 'g') };
+    // Some supports are also everyday game terms ("Poison", "Cooldown Recovery"), so a bare mention is not enough.
+    const stats = game.passives.map(p => p[5].join('\n')).join('\n').toLowerCase();
+    const vague = new Set(game.gems.filter(g => /\bsupport\b/.test(g[3])).map(g => family(g[2])).filter(n => !n.includes(' ') || stats.includes(n.toLowerCase())));
+    // Names are indexed by their first letters: testing thousands of them at every position froze the page.
+    const index = new Map();
+    for (const k of [...d.keys()].sort((a, b) => b.length - a.length)) {
+      const key = k.slice(0, 3);
+      if (!index.has(key)) index.set(key, []);
+      index.get(key).push(k);
+    }
+    const tail = /(?: (I{1,3}|IV|V)(?!\w))?( Support)?(?![\w-])/y;
+    // Finds whole-word names, longest first, with an optional support tier after them.
+    const find = text => {
+      const out = [];
+      for (let i = 0; i < text.length; i++) {
+        if (i && /[\w'-]/.test(text[i - 1])) continue;
+        for (const name of index.get(text.substr(i, 3)) || []) {
+          if (!text.startsWith(name, i)) continue;
+          tail.lastIndex = i + name.length;
+          const t = tail.exec(text);
+          if (!t) continue;
+          out.push({ name, tier: t[1], support: t[2], index: i });
+          i = tail.lastIndex - 1;
+          break;
+        }
+      }
+      return out;
+    };
+    return { d, vague, find };
   }
   // "Breath of Fire/Ice/Lightning" -> three names. Offsets are not reused after this.
   const expand = t => t.replace(/\b((?:[A-Z]\w+ (?:of )?)+)(\w+)((?:\/[A-Z]\w+)+)/g, (m, pre, a, rest) => m + ' ' + rest.slice(1).split('/').map(x => `(${pre}${x})`).join(' '));
@@ -263,7 +293,8 @@
   }
 
   function analyze(build, patch, game) {
-    const { d, re, vague } = dictionary(game, build);
+    if (!build._names) build._names = dictionary(game, build); // same for every patch
+    const { d, vague, find } = build._names;
     const own = new Map(), put = (k, e) => { if (!own.has(k)) own.set(k, []); own.get(k).push(e); };
     for (const g of build.gems) put('gem:' + family(g.name), g);
     for (const p of build.passives) if (p.big) put('passive:' + family(p.name), p);
@@ -284,7 +315,7 @@
       if (res.hits.length) { res.level = 'direct'; return res; }
       if (IGNORED.test(L.section)) return res;
 
-      const ascSection = ascNames.has(L.sub) ? L.sub : '';
+      const ascSection = [...ascNames].find(n => plain(n) === plain(L.sub) || plain(n) === plain(L.section)) || '';
       if (ascSection && ascSection !== build.ascendancy) return res;
       // Coin modifiers share names with other classes' passives, so names in that list prove nothing.
       if (/Prospero's Coin/.test(parent)) return res;
@@ -292,19 +323,25 @@
       const aff = affix({ text }, build);
       if (aff) { res.hits = uniq(aff); if (aff.length) res.level = 'direct'; return res; }
 
-      const types = scope(L.section); let named = Infinity;
-      for (const m of expand(text).matchAll(re)) {
-        if (vague.has(m[1]) && !m[2] && !m[3] && !d.get(m[1]).has('item') && !d.get(m[1]).has('passive')) continue;
+      const types = scope(L.section, ascSection); let named = Infinity;
+      // "Falling Thunder: now gains..." is about the name before the colon, whatever else it mentions.
+      const subject = (text.match(/^([^:"]{3,40}): /) || [])[1];
+      const about = subject && d.has(family(subject)) ? subject : text;
+      const names = find(expand(about));
+      const namesUnique = find(text).some(m => d.get(m.name).has('item'));
+      for (const m of names) {
+        if (about !== subject && vague.has(m.name) && !m.tier && !m.support && !d.get(m.name).has('item') && !d.get(m.name).has('passive')) continue;
         for (const type of types) {
-          if (!d.get(m[1]).has(type)) continue;
+          if (!d.get(m.name).has(type)) continue;
           named = Math.min(named, m.index);
-          for (const e of own.get(type + ':' + m[1]) || []) {
-            if (m[2] && norm(e.name) !== `${m[1]} ${m[2]}`) continue;
+          for (const e of own.get(type + ':' + m.name) || []) {
+            if (m.tier && norm(e.name) !== `${m.name} ${m.tier}`) continue;
             res.hits.push({ type, name: e.name, note: e.parent ? `on ${e.parent}` : '', basic: e.basic && !build.gems.some(g => g.parent === e.name) });
           }
         }
       }
-      if (types.includes('item')) for (const it of build.items) {
+      // A unique's own line can mention its base type; that says nothing about other items on that base.
+      if (types.includes('item') && !namesUnique && !/unique item/i.test(L.section)) for (const it of build.items) {
         const base = it.base && it.base.length > 5 && it.base;
         if (base && !it.unique && text.includes(base)) res.hits.push({ type: 'item', name: it.name || base, note: base });
       }
@@ -336,7 +373,7 @@
     for (const l of lines) if (!l.level && l.parent != null && !/Prospero's Coin/.test(norm(lines[l.parent].text))) {
       const p = lines[l.parent];
       if (p.level === 'direct') Object.assign(l, { level: 'direct', hits: p.hits });
-      else if (p.level === 'possible' && p.theme === l.sub) Object.assign(l, { level: 'possible', theme: p.theme });
+      else if (p.level === 'possible' && (p.theme === l.sub || plain(p.theme) === plain(l.section))) Object.assign(l, { level: 'possible', theme: p.theme });
     }
     return lines;
   }

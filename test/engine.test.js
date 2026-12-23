@@ -1,5 +1,5 @@
 const test = require('node:test'), assert = require('node:assert'), zlib = require('zlib');
-const E = require('../site/engine.js'), G = require('../site/game-data.js'), P = require('../site/patch-data.js');
+const E = require('../site/engine.js'), G = require('../site/game-data.js'), P = require('./fixtures/patch-1.0.1.json');
 const gemId = n => { const g = G.gems.find(g => g[2] === n); assert(g, n); return 'Metadata/Items/Gems/' + g[0]; };
 const pas = n => { const p = G.passives.find(p => p[2] === n && p[3]); assert(p, n); return p; };
 const file = o => JSON.stringify({ name: 't', ascendancy: 'Monk1', passives: [], skills: [], ...o });
@@ -70,4 +70,25 @@ test('bad input gives a useful message', async () => {
   await bad('{oops', /damaged/); await bad('{"a":1}', /not a Path of Exile 2/);
   await bad('not a code!!', /does not look like/); await bad(code(XML).slice(0, 200), /damaged or cut off/);
   await bad(code('<x/>'), /not a Path of Building/); await bad(code(Buffer.alloc(21e6, 32)), /too large/);
+});
+
+test('ascendancy sections apply only to that ascendancy, at any heading level', async () => {
+  const L = ['Gemling Legionnaire', 'Martial Artist'].map(section => ({ section, text: 'Falling Thunder: Now has 20% more Damage.' }));
+  assert.deepEqual((await run(file({ skills: [{ id: gemId('Falling Thunder') }] }), L)).map(l => l.level), ['', 'direct']);
+});
+test('a line is about the name before its colon', async () => {
+  const ls = await run(file({ skills: [{ id: gemId('Cyclone') }] }), [{ text: 'Contagion: Can now be used with Cyclone.' }, { text: 'Cyclone: Now better than Contagion.' }]);
+  assert.deepEqual(ls.map(l => l.level), ['', 'direct']);
+});
+test('shipped patches are complete and sorted newest first', () => {
+  const all = require('../site/patches.js');
+  assert(all.length >= 21);
+  assert.equal(new Set(all.map(p => p.id)).size, all.length);
+  assert(all.some(p => p.title.includes('Content Update 1.0.0')));
+  for (const [i, p] of all.entries()) { assert(p.id && p.title && p.lines.length, p.title); if (i) assert(all[i - 1].date >= p.date); }
+});
+test('supports named like a stat need the tier, "Support" or a leading name', async () => {
+  const ls = await run(file({ skills: [{ id: gemId('Cyclone'), support_skills: [gemId('Cooldown Recovery II'), gemId('Heft')] }] }), [
+    { text: 'Quality is now 0-20% Increased Cooldown Recovery Rate.' }, { text: 'Cooldown Recovery II: Now better.' }, { text: 'Heft: Now better.' }]);
+  assert.deepEqual(ls.map(l => l.level), ['', 'direct', 'direct']);
 });

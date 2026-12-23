@@ -12,12 +12,17 @@
 <main>
   <header>
     <h1>What did the patch do to your build?</h1>
-    <p>Checks a Path of Exile 2 build against the <a id="post" target="_blank" rel="noopener noreferrer">patch notes</a><span id="date"></span>.</p>
+    <p>Checks a Path of Exile 2 build against the official patch notes. Latest: <a id="post" target="_blank" rel="noopener noreferrer"></a><span id="date"></span>.</p>
   </header>
 
   <section id="input" aria-label="Your build">
     <label for="code">Path of Building code or .build file</label>
     <textarea id="code" rows="5" spellcheck="false" autocomplete="off" placeholder="Paste a Path of Building code here, or drop a .build file"></textarea>
+    <div class="row range">
+      <label>From <select id="from"></select></label>
+      <label>to <select id="to"></select></label>
+    </div>
+    <p class="note">Been away? Set "From" to the first patch you missed.</p>
     <div class="row">
       <button id="check" type="button">Check build</button>
       <label class="file">Choose .build file<input id="file" type="file" accept=".build,.json,.txt,.xml"></label>
@@ -39,15 +44,16 @@
     <p id="build"></p>
     <p id="warn" hidden></p>
     <div id="groups"></div>
+    <p class="note">Something missing? <a id="missing" target="_blank" rel="noopener noreferrer">Report it on GitHub</a>. Your build is not included.</p>
     <details id="all"><summary></summary><div></div></details>
   </section>
 
   <footer>
-    <p>Matching is by name and mechanic, so indirect effects can be missed. Game data: <span id="source"></span>. Not affiliated with or endorsed by Grinding Gear Games.</p>
+    <p>Matching is by name and mechanic, so indirect effects can be missed. Game data: <span id="source"></span>. Not affiliated with or endorsed by Grinding Gear Games. <a href="https://github.com/HPerssn/poepatch" target="_blank" rel="noopener noreferrer">Source code</a>.</p>
   </footer>
 </main>
 <script src="game-data.js"></script>
-<script src="patch-data.js"></script>
+<script src="patches.js"></script>
 <script src="engine.js"></script>
 <script src="app.js"></script>
 </body>

@@ -1,21 +1,23 @@
-// Builds site/game-data.js and site/patch-data.js.
-// Usage: node tools/build-data.js [postId] [pobTag]
+// Builds site/game-data.js and site/patches.js from the official patch notes and the latest Path of Building PoE2 release.
+// Usage: node tools/build-data.js [--all]
+// Recent posts are always refetched because GGG edits them. --all refetches every post.
 const fs = require('fs'), path = require('path');
-const POST = process.argv[2] || '24252';
-const TAG = process.argv[3] || 'v0.27.0';
-const TREE = '1_0';
-const root = path.join(__dirname, '..'), cache = path.join(root, '.cache', TAG);
-const POB = `https://raw.githubusercontent.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/${TAG}/src/`;
+const REFETCH = 5;
+const root = path.join(__dirname, '..');
+const REPO = 'PathOfBuildingCommunity/PathOfBuilding-PoE2', POSTS = 'https://pathofexile2.com/internal-api/community/posts';
+let TAG, TREE, cache;
 
 async function get(url) {
-  const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (poepatch data build)' } });
+  const headers = { 'User-Agent': 'Mozilla/5.0 (poepatch data build)' };
+  if (process.env.GITHUB_TOKEN && url.startsWith('https://api.github.com/')) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  const r = await fetch(url, { headers, signal: AbortSignal.timeout(60000) });
   if (!r.ok) throw new Error(`${r.status} from ${url}` + (r.status === 503 ? ' (site may be in maintenance, try again)' : ''));
   return r.text();
 }
 async function pob(file) {
   const f = path.join(cache, file.replace(/\//g, '_'));
   if (fs.existsSync(f)) return fs.readFileSync(f, 'utf8');
-  const s = await get(POB + file);
+  const s = await get(`https://raw.githubusercontent.com/${REPO}/${TAG}/src/${file}`);
   fs.mkdirSync(cache, { recursive: true });
   fs.writeFileSync(f, s);
   return s;
@@ -49,11 +51,43 @@ function patchLines(doc) {
   return out;
 }
 
-(async () => {
+async function patches() {
+  const file = path.join(root, 'site', 'patches.js');
+  const old = new Map(!process.argv.includes('--all') && fs.existsSync(file) ? require(file).map(p => [p.id, p]) : []);
+  const list = [];
+  for (let total = 1; list.length < total;) {
+    const r = JSON.parse(await get(`${POSTS}?tags%5B%5D=patch-notes&sort=new&limit=40&offset=${list.length}`));
+    total = r.meta.pagination.total;
+    // If GGG ever ignores the tag filter, this would otherwise page through the whole forum.
+    if (total > 1000) throw new Error('Patch note filter no longer works');
+    if (!r.data.length) break;
+    list.push(...r.data);
+  }
+  if (new Set(list.map(p => p.id)).size !== list.length) throw new Error('Patch list paging no longer works');
+  const official = list.filter(p => p.type === 'patch_notes' && p.author.staff && p.locale === 'en_US').sort((a, b) => b.createTime.localeCompare(a.createTime));
+  if (!official.length) throw new Error('No official patch notes found');
+  const out = [];
+  for (const [i, { id }] of official.entries()) {
+    if (i >= REFETCH && old.has(id)) { out.push(old.get(id)); continue; }
+    const p = JSON.parse(await get(`${POSTS}/${id}`)).data;
+    // The 1.0.0 post ends with a log of edits that repeats lines already in the notes.
+    const lines = patchLines(p.content).filter(l => !/^Updated Patch Notes/.test(l.section));
+    if (!lines.length) throw new Error(`No lines parsed from post ${id}`);
+    out.push({ id, title: p.title, date: p.createTime, url: `https://pathofexile2.com/community/post/${id}`, lines });
+  }
+  return out;
+}
+
+async function main() {
+  TAG = JSON.parse(await get(`https://api.github.com/repos/${REPO}/releases/latest`)).tag_name;
+  const num = s => s.split('_').reduce((a, x) => a * 1000 + +x, 0);
+  TREE = JSON.parse(await get(`https://api.github.com/repos/${REPO}/contents/src/TreeData?ref=${TAG}`))
+    .map(f => f.name).filter(n => /^\d+_\d+$/.test(n)).sort((a, b) => num(b) - num(a))[0];
+  cache = path.join(root, '.cache', TAG);
   const skillFiles = ['act_dex', 'act_int', 'act_str', 'other', 'sup_dex', 'sup_int', 'sup_str'];
   const uniqueFiles = 'amulet belt body boots bow crossbow dagger flask focus gloves helmet jewel mace quiver ring sceptre shield spear staff sword talisman wand'.split(' ');
-  const [post, treeRaw, gemsLua, skills, uniques] = await Promise.all([
-    get(`https://pathofexile2.com/internal-api/community/posts/${POST}`),
+  const [posts, treeRaw, gemsLua, skills, uniques] = await Promise.all([
+    patches(),
     pob(`TreeData/${TREE}/tree.json`), pob('Data/Gems.lua'),
     Promise.all(skillFiles.map(f => pob(`Data/Skills/${f}.lua`))),
     Promise.all(uniqueFiles.map(f => pob(`Data/Uniques/${f}.lua`))),
@@ -81,10 +115,9 @@ function patchLines(doc) {
   for (const s of uniques) for (const m of s.matchAll(/\[\[\r?\n([^\r\n]+)/g)) names.add(m[1].trim());
 
   if (gems.length < 1000 || passives.length < 4000 || names.size < 400) throw new Error('PoB data format changed: too few entries parsed');
-  const p = JSON.parse(post).data, lines = patchLines(p.content);
-  if (lines.length < 5) throw new Error('No patch lines parsed');
   const write = (f, g, o) => fs.writeFileSync(path.join(root, 'site', f), `var ${g} = ${JSON.stringify(o)};\nif (typeof module !== 'undefined') module.exports = ${g};\n`);
   write('game-data.js', 'GAME', { source: `Path of Building PoE2 ${TAG}`, ascendancies, gems, passives, uniques: [...names].sort() });
-  write('patch-data.js', 'PATCH', { id: p.id, title: p.title, date: p.createTime, url: `https://pathofexile2.com/community/post/${p.id}`, lines });
-  console.log(`${p.title}: ${lines.length} lines, ${gems.length} gems, ${passives.length} passives, ${names.size} uniques`);
-})().catch(e => { console.error(e.message); process.exit(1); });
+  write('patches.js', 'PATCHES', posts);
+  console.log(`${posts.length} patches, newest ${posts[0].title} (${posts[0].lines.length} lines). ${TAG}: ${gems.length} gems, ${passives.length} passives, ${names.size} uniques`);
+}
+main().catch(e => { console.error(e.message); process.exit(1); });
