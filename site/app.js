@@ -16,6 +16,8 @@
   $('post').textContent = PATCHES[0].title; $('post').href = PATCHES[0].url;
   $('date').textContent = `, ${day(PATCHES[0])}`;
   for (const id of ['from', 'to']) PATCHES.forEach((p, i) => { const o = el('option', '', `${short(p)} (${day(p)})`); o.value = i; $(id).append(o); });
+  // Start from the latest main patch, so a one-line hotfix does not hide it.
+  $('from').value = Math.max(0, PATCHES.findIndex(p => !/hotfix/i.test(p.title)));
   const link = (text, href, cls) => { const a = el('a', cls, text); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a; };
   $('source').textContent = GAME.source;
 
