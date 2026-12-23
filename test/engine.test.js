@@ -29,6 +29,16 @@ test('ring roll is matched to its modifier tier', async () => {
   assert.equal(hit(ls, 'Sizzling').level, '');
   assert.equal(hit(ls, 'Bitter Modifier').level, '');
 });
+test('ring roll stored as a range picks one exact tier and shows the roll', async () => {
+  const ls = await run(XML.replace('{range:0.5}11% increased Fire Damage', '{tags:fire}{prefix}{range:0.8}(18-22)% increased Fire Damage'));
+  assert.equal(hit(ls, 'Blistering').level, 'direct');
+  assert.equal(hit(ls, 'Blistering').hits[0].note, 'has 21% increased Fire Damage');
+  for (const s of ['Searing', 'Sizzling', 'Cauterising']) assert.equal(hit(ls, s).level, '', s);
+});
+test('Molten Fissure changes do not match other fissures', async () => {
+  const at = async n => hit(await run(file({ skills: [{ id: gemId(n) }] })), 'Skills that create Molten Fissures').level;
+  assert.equal(await at('Storm Wave'), ''); assert.equal(await at('Molten Crash'), 'possible');
+});
 test("coin modifiers do not match other classes' passives", async () => {
   const ls = await run(file({ passives: [{ id: pas('Way of the Stonefist')[0] }] }));
   assert(ls.filter(l => l.text.includes('Way of the Stonefist')).every(l => !l.level));

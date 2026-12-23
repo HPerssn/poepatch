@@ -64,13 +64,22 @@
     if (o) { name = o[1]; stats = o[2]; }
     b.passives.push({ type: 'passive', name, big: !!p[3], asc: p[4], stats });
   }
+  // PoB writes a rolled modifier as "{range:0.5}(8-12)% increased Fire Damage".
+  const rolled = s => {
+    const r = (s.match(/\{range:([\d.]+)\}/) || [])[1];
+    return r == null ? s : s.replace(/\((\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)\)/g, (_, a, b) => {
+      const dp = Math.max(...[a, b].map(x => (x.split('.')[1] || '').length));
+      return String(+(+a + r * (b - a)).toFixed(dp));
+    });
+  };
   function parseItem(raw) {
-    const L = norm(raw).split(/\r?\n/).map(s => s.replace(/\{[^}]*\}/g, '').trim()).filter(Boolean);
+    const lines = norm(raw).split(/\r?\n/), strip = s => s.replace(/\{[^}]*\}/g, '').trim();
+    const L = lines.map(strip).filter(Boolean), V = lines.filter(strip).map(s => strip(rolled(s)));
     const i = L.findIndex(l => /^Rarity:/i.test(l));
     if (i < 0) return null;
     const rarity = L[i].slice(7).trim().toUpperCase();
     const two = rarity === 'UNIQUE' || rarity === 'RARE' || rarity === 'RELIC';
-    return { type: 'item', rarity, unique: rarity === 'UNIQUE' || rarity === 'RELIC', name: L[i + 1] || '', base: (two ? L[i + 2] : L[i + 1]) || '', mods: L.slice(i + (two ? 3 : 2)) };
+    return { type: 'item', rarity, unique: rarity === 'UNIQUE' || rarity === 'RELIC', name: L[i + 1] || '', base: (two ? L[i + 2] : L[i + 1]) || '', mods: V.slice(i + (two ? 3 : 2)), ranges: L.slice(i + (two ? 3 : 2)) };
   }
   function addItem(b, r, raw) {
     const it = parseItem(raw);
@@ -179,7 +188,7 @@
     ['Shapeshifting', /\b(feral|shapeshift\w*)\b/i, g => g.tags.includes('shapeshift'), /\bshapeshift/i],
     ['Minions', /\bminions?\b/i, g => g.tags.includes('minion'), /\bminions?\b/i],
     ['Ice Fragments', /\bice fragments?\b/i, g => /\bice fragments?\b/i.test(g.desc), /\bice fragments?\b/i],
-    ['Molten Fissures', /\bmolten fissures?\b/i, g => /\bfissures?\b/i.test(g.desc), /\bfissures?\b/i],
+    ['Molten Fissures', /\bmolten fissures?\b/i, g => /\bmolten fissures?\b/i.test(g.desc), /\bmolten fissures?\b/i],
     ['Flammability', /\bflammability magnitude\b/i, () => false, /\bflammability magnitude\b/i],
     ['Banners', /\bbanners?\b/i, g => g.tags.includes('banner'), /\bbanners?\b/i],
   ];
@@ -242,10 +251,13 @@
     const hits = [];
     for (const it of build.items) {
       if (it.unique || !new RegExp(`\\b${m[1]}\\b`).test(it.base)) continue;
-      for (const mod of it.mods) {
+      it.mods.forEach((mod, i) => {
         const v = mod.match(/^(\d+)% (increased .+?)(?: \(.*\))?$/);
-        if (v && v[2] === m[4] && +v[1] >= +m[5] && +v[1] <= +m[6]) hits.push({ type: 'item', name: it.name || it.base, note: `has ${v[0]}` });
-      }
+        if (!v || v[2] !== m[4]) return;
+        // A stored range names the tier exactly. A bare number can fit two overlapping tiers.
+        const range = (it.ranges || [])[i].match(/^\((\d+)-(\d+)\)/);
+        if (range ? range[1] === m[5] && range[2] === m[6] : +v[1] >= +m[5] && +v[1] <= +m[6]) hits.push({ type: 'item', name: it.name || it.base, note: `has ${v[0]}` });
+      });
     }
     return hits;
   }

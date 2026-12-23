@@ -45,7 +45,14 @@
     const skills = b.gems.filter(g => !g.support).length;
     $('build').textContent = [b.ascendancy || b.className, b.level && `level ${b.level}`, plural(b.passives.length, 'passive'), plural(skills, 'skill'), plural(b.gems.length - skills, 'support'), b.hasItems && plural(b.items.length, 'item')].filter(Boolean).join(', ');
     const w = [];
-    if (!b.hasItems) w.push('This file has no gear details, so item changes were not fully checked. Use a Path of Building code to include them.');
+    if (!b.hasItems) {
+      // Say which gear this patch touches, so it can be checked by eye.
+      const text = PATCH.lines.filter(l => /^(unique )?item changes/i.test(l.section)).map(l => l.text);
+      const uniques = GAME.uniques.filter(u => text.some(t => t.includes(u)));
+      const slots = ['Ring', 'Amulet'].filter(s => text.some(t => t.includes(`Modifier on ${s}s now grants`))).map(s => s.toLowerCase() + 's');
+      const parts = [slots.length && `damage modifiers on ${slots.join(' and ')}`, uniques.length && `these uniques: ${uniques.join(', ')}`].filter(Boolean);
+      w.push('This file has no gear details, so your items were not checked. A Path of Building code includes them.' + (parts.length ? ` The main item changes in this patch are to ${parts.join(', and ')}.` : ''));
+    }
     if (b.unknown.length) w.push(`Not recognised, so possibly missed: ${[...new Set(b.unknown)].slice(0, 8).join(', ')}.`);
     $('warn').textContent = w.join(' '); $('warn').hidden = !w.length;
     group('Affects your build', 'These lines name a skill, passive or item you have.', direct);
